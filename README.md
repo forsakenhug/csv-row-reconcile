@@ -9,3 +9,23 @@ python csv_row_reconcile.py examples/expected.csv examples/exported.csv --key id
 The sample contains an ASCII control and a title with an emoji. Its exported CSV is valid but omits that second row. Exit 1 includes the missing key. Exit 0 means the selected columns and key set match; exit 2 means the input or schema cannot be compared. Repeat `--field` to check additional columns. Row order and unrelated columns do not matter. The checker accepts UTF-8 with an optional BOM and quoted multiline fields. Values are compared exactly; it doesn't normalize Unicode.
 
 Create the expected inventory independently rather than from a second copy of the same filtered export. Choose **all columns** when the default export doesn't include stable IDs. The tool never edits an export and does not report original field values. Reported keys can still be sensitive; use fictional IDs when sharing results.
+
+
+## Numeric precision
+
+Use `--decimal-field` for columns that should retain the same numeric value
+even if their formatting changes. The checker accepts exact decimal and
+exponent notation; `0.0200` and `2e-2` match, but `0.027` and `0` do not.
+Trailing percent signs are allowed, and both values must use the same unit.
+A blank is different from zero. Other selected columns still compare as text.
+
+```sh
+python csv_row_reconcile.py expected.csv exported.csv --key ID \
+  --decimal-field 'Duration (s)' --decimal-field 'AI Credits'
+```
+
+With the [Waza v0.42.9 exporter](https://github.com/microsoft/waza/blob/1240a175e7caeefc20451eef396fbafc8f8172b6/web/src/lib/export.ts)
+and synthetic API values, this detected duration loss without flagging the
+unchanged credits. The same check found rounded task and grader scores in
+the detail export. A stub captured two identical download names separately;
+the CSV reconciler does not check filenames. See [Waza #1547](https://github.com/microsoft/waza/issues/1547).
