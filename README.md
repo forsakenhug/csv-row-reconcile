@@ -29,3 +29,15 @@ and synthetic API values, this detected duration loss without flagging the
 unchanged credits. The same check found rounded task and grader scores in
 the detail export. A stub captured two identical download names separately;
 the CSV reconciler does not check filenames. See [Waza #1547](https://github.com/microsoft/waza/issues/1547).
+
+## Export archives
+
+Audit a CSV inside a ZIP without extracting the archive:
+
+```sh
+python csv_row_reconcile.py expected.csv source.zip --zip-member plots/heatmap_plot_data.csv --key row --field S1
+```
+
+Provide the member's exact name, a separately assembled expected inventory, and the exported row-label column. Duplicate ZIP names, nonexistent members, encrypted members, and members larger than 32 MiB are rejected. Row order is still ignored; selected columns are compared by key.
+
+For [VizModules #410](https://github.com/j-andrews7/VizModules/issues/410), a synthetic heatmap export with all numeric rows but no label column exits 2; including the expected labels exits 0. The examples do not execute R or VizModules.

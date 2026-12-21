@@ -4,6 +4,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from zipfile import ZipFile
 
 CLI=Path(__file__).with_name("csv_row_reconcile.py")
 
@@ -61,6 +62,42 @@ class CsvRowReconcileTest(unittest.TestCase):
         args = ("--decimal-field","time")
         self.assertEqual(self.pair(columns + "a,run,\n", columns + "a,run,0\n", *args).returncode, 1)
         self.assertEqual(self.pair(columns + "a,run,0\n", columns + "a,run,NaN\n", *args).returncode, 2)
+
+
+    def zip_pair(self, members, selected="plots/heatmap_plot_data.csv"):
+        with TemporaryDirectory(dir=CLI.parent) as folder:
+            root = Path(folder)
+            expected, archive = root / "expected.csv", root / "output.zip"
+            expected.write_text("row,S1\nrow-A,3\nrow-B,4\n", encoding="utf-8")
+            with ZipFile(archive, "w") as bundle:
+                for name, text in members:
+                    bundle.writestr(name, text)
+            result = subprocess.run([sys.executable, "-B", str(CLI), str(expected), str(archive),
+                                     "--key", "row", "--field", "S1", "--zip-member", selected],
+                                    capture_output=True, text=True)
+            self.assertEqual({x.name for x in root.iterdir()}, {"expected.csv", "output.zip"})
+            return result
+
+    def test_zip_loses_row_labels(self):
+        r = self.zip_pair([("plots/heatmap_plot_data.csv", "S1\n3\n4\n")])
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("missing required columns", r.stderr)
+
+    def test_zip_preserves_row_labels(self):
+        r = self.zip_pair([("other.csv", "ignore"), ("plots/heatmap_plot_data.csv", "row,S1\nrow-B,4\nrow-A,3\n")])
+        self.assertEqual(0, r.returncode, r.stderr)
+
+    def test_zip_missing_exact_member(self):
+        r = self.zip_pair([("heatmap_plot_data.csv", "row,S1\nrow-A,3\nrow-B,4\n")])
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("exactly one file", r.stderr)
+
+    def test_zip_duplicate_member_is_ambiguous(self):
+        name = "plots/heatmap_plot_data.csv"
+        with self.assertWarns(UserWarning):
+            r = self.zip_pair([(name, "row,S1\nrow-A,3\n"), (name, "row,S1\nrow-B,4\n")])
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("exactly one file", r.stderr)
 
 
 if __name__=="__main__":
