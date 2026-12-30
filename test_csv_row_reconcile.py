@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from pathlib import Path
 import subprocess
 import sys
@@ -98,6 +99,59 @@ class CsvRowReconcileTest(unittest.TestCase):
             r = self.zip_pair([(name, "row,S1\nrow-A,3\n"), (name, "row,S1\nrow-B,4\n")])
         self.assertEqual(r.returncode, 2)
         self.assertIn("exactly one file", r.stderr)
+
+    def test_report_window_matches_latest_order_and_total_including_voids(self):
+        with sqlite3.connect(":memory:") as db:
+            db.execute("CREATE TABLE sales(id INTEGER, title TEXT, voided INTEGER)")
+            for n in (0, 199, 200, 201, 350):
+                db.execute("DELETE FROM sales")
+                db.executemany("INSERT INTO sales VALUES (?,?,?)",
+                               [(i, "Sale", i % 7 == 0) for i in range(1, n + 1)])
+                full = db.execute("SELECT id,title FROM sales ORDER BY id DESC").fetchall()
+                visible = db.execute("SELECT id,title FROM sales ORDER BY id DESC LIMIT 200").fetchall()
+                count = db.execute("SELECT COUNT(*) FROM sales").fetchone()[0]
+                active = db.execute("SELECT COUNT(*) FROM sales WHERE voided=0").fetchone()[0]
+                def csv(rows):
+                    return "id,title\n" + "".join(f"{i},{title}\n" for i,title in rows)
+                with self.subTest(n=n):
+                    result = self.pair(csv(full),csv(visible),"--window-limit","200","--reported-total",str(count))
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    self.assertEqual(json.loads(result.stdout)["window"]["full_count"],n)
+                    if active != count:
+                        wrong = self.pair(csv(full),csv(visible),"--window-limit","200","--reported-total",str(active))
+                        self.assertEqual(wrong.returncode,1)
+                        self.assertTrue(json.loads(wrong.stdout)["window"]["total_mismatch"])
+
+    def test_window_detects_missing_or_reordered_rows(self):
+        left="id,title\n3,Sale\n2,Sale\n1,Sale\n"
+        args=("--window-limit","2","--reported-total","3")
+        for actual in ("id,title\n2,Sale\n3,Sale\n","id,title\n3,Sale\n1,Sale\n","id,title\n3,Sale\n"):
+            with self.subTest(actual=actual):
+                r=self.pair(left,actual,*args)
+                self.assertEqual(r.returncode,1)
+                self.assertTrue(json.loads(r.stdout)["window"]["order_mismatch"])
+
+    def test_window_rejects_missing_limit_or_total(self):
+        left="id,title\n1,Sale\n"
+        for args in (("--window-limit","0","--reported-total","1"),("--window-limit","2"),("--reported-total","1"),("--window-limit","1","--reported-total","-1")):
+            with self.subTest(args=args):
+                self.assertEqual(self.pair(left,left,*args).returncode,2)
+
+
+    def test_window_can_compare_rows_inside_zip(self):
+        from zipfile import ZipFile
+        with TemporaryDirectory() as folder:
+            root=Path(folder)
+            expected=root/"full.csv"
+            expected.write_bytes(b"id,title\n3,Sale\n2,Sale\n1,Sale\n")
+            archive=root/"visible.zip"
+            with ZipFile(archive,"w") as z:
+                z.writestr("rows.csv","id,title\n3,Sale\n2,Sale\n")
+            r=subprocess.run([sys.executable,str(CLI),str(expected),str(archive),
+                              "--key","id","--window-limit","2","--reported-total","3",
+                              "--zip-member","rows.csv"],capture_output=True,text=True)
+            self.assertEqual(r.returncode,0,r.stderr)
+            self.assertEqual(json.loads(r.stdout)["window"]["full_count"],3)
 
 
 if __name__=="__main__":

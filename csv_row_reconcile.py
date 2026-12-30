@@ -61,15 +61,22 @@ def decimal_cell(value, file, name):
         raise ValueError(f"{file.name}: invalid decimal in column {name}") from exc
 
 
-def reconcile(expected, actual, key, fields, decimal_fields=(), *, member=None):
+def reconcile(expected, actual, key, fields, decimal_fields=(), *, member=None, window_limit=None, reported_total=None):
     required = [key, *fields, *decimal_fields]
     left = read_rows(expected, required, key)
     right = read_rows(actual, required, key, member)
+    full_count = len(left)
+    if window_limit is not None:
+        if type(window_limit) is not int or window_limit < 1 or type(reported_total) is not int or reported_total < 0:
+            raise ValueError("window requires a positive limit and a nonnegative reported total")
+        left = dict(list(left.items())[:window_limit])
+    elif reported_total is not None:
+        raise ValueError("reported total requires a window limit")
     left_values = {identity: {name: decimal_cell(row[name], expected, name) for name in decimal_fields}
                    for identity, row in left.items()}
     right_values = {identity: {name: decimal_cell(row[name], actual, name) for name in decimal_fields}
                     for identity, row in right.items()}
-    return {
+    report = {
         "expected": len(left), "actual": len(right),
         "missing": sorted(left.keys() - right.keys()),
         "unexpected": sorted(right.keys() - left.keys()),
@@ -79,6 +86,15 @@ def reconcile(expected, actual, key, fields, decimal_fields=(), *, member=None):
                     if (left_values[identity][name] != right_values[identity][name]
                         if name in decimal_fields else left[identity][name] != right[identity][name])],
     }
+    if window_limit is not None:
+        report["window"] = {
+            "limit": window_limit,
+            "full_count": full_count,
+            "reported_total": reported_total,
+            "total_mismatch": full_count != reported_total,
+            "order_mismatch": list(left) != list(right),
+        }
+    return report
 
 
 def main():
@@ -89,18 +105,23 @@ def main():
     args.add_argument("--field", action="append", default=[])
     args.add_argument("--decimal-field", action="append", default=[])
     args.add_argument("--zip-member", help="exact CSV member name when exported is a ZIP archive")
+    args.add_argument("--window-limit", type=int)
+    args.add_argument("--reported-total", type=int)
     options = args.parse_args()
     try:
         decimal_fields = tuple(dict.fromkeys(options.decimal_field))
         fields = list(dict.fromkeys(options.field))
         if set(fields) & set(decimal_fields) or options.key in decimal_fields:
             raise ValueError("decimal columns must be distinct from exact columns and the key")
-        report = reconcile(options.expected, options.exported, options.key, fields, decimal_fields, member=options.zip_member)
+        report = reconcile(options.expected, options.exported, options.key, fields, decimal_fields,
+                           member=options.zip_member, window_limit=options.window_limit, reported_total=options.reported_total)
     except (OSError, UnicodeError, csv.Error, ValueError, BadZipFile, NotImplementedError) as exc:
         print(exc, file=sys.stderr)
         return 2
     print(json.dumps(report, ensure_ascii=True, indent=2))
-    return int(any(report[name] for name in ("missing", "unexpected", "changed")))
+    window = report.get("window", {})
+    return int(any(report[name] for name in ("missing", "unexpected", "changed"))
+               or window.get("total_mismatch", False) or window.get("order_mismatch", False))
 
 
 if __name__ == "__main__":

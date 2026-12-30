@@ -41,3 +41,25 @@ python csv_row_reconcile.py expected.csv source.zip --zip-member plots/heatmap_p
 Provide the member's exact name, a separately assembled expected inventory, and the exported row-label column. Duplicate ZIP names, nonexistent members, encrypted members, and members larger than 32 MiB are rejected. Row order is still ignored; selected columns are compared by key.
 
 For [VizModules #410](https://github.com/j-andrews7/VizModules/issues/410), a synthetic heatmap export with all numeric rows but no label column exits 2; including the expected labels exits 0. The examples do not execute R or VizModules.
+
+
+## Capped report lists
+
+When an on-screen list deliberately shows just the first N records, compare a
+full independent CSV inventory in the intended display order with a CSV
+snapshot of the visible rows. Provide the actual total announced on screen:
+
+    python csv_row_reconcile.py all_sales.csv visible_sales.csv --key id --window-limit 200 --reported-total 350
+
+The checker requires the total to match the full inventory and the visible
+keys and selected fields to match the first N rows, including order. If no
+total is announced, leave that argument out and the command exits 2 rather
+than guessing. Use the same filter for the inventory and visible list, without
+accidentally removing voided records that the view is intended to include.
+This mode checks supplied observations; it does not scrape the UI or test
+the formatting or translation of the count label.
+
+The test suite exercises synthetic SQLite rows at 0, 199, 200, 201 and 350
+records, with voided sales included in the list, plus missing/reordered
+rows and incorrect totals. Inspired by [Rafta #3](https://github.com/hobeser/rafta/issues/3).
+The tests are not a run of the PHP application.
